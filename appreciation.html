@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Appreciation</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">💚 Lender Appreciation</h1>
+    <p class="page-sub">
+      Jazakallah khair to our top 5 lenders! View their profile, see the items they share, and send a borrowing request their way.
+    </p>
+    <div id="ap-list"></div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    (async () => {
+    if (await requireLogin()) {
+      renderNav("appreciation.html");
+
+      const db = await loadDB();
+      const top5 = db.users
+        .map((u) => ({ user: u, score: lenderScore(db, u.id) }))
+        .sort((a, b) => b.score - a.score || a.user.fullName.localeCompare(b.user.fullName))
+        .slice(0, 5);
+
+      document.getElementById("ap-list").innerHTML = top5
+        .map((s, i) => {
+          const items = db.items.filter((it) => it.lenderId === s.user.id);
+          const itemCount = items.length;
+          return `
+          <div class="guide-card" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+            <div class="lb-rank ${i < 3 ? "r" + (i + 1) : ""}">${i + 1}</div>
+            ${avatarHTML(s.user, 52)}
+            <div style="flex:1;min-width:180px">
+              <div style="font-weight:700">${s.user.fullName}</div>
+              <div style="color:var(--muted);font-size:0.85rem">${s.user.faculty}</div>
+              <div style="color:var(--muted);font-size:0.85rem;margin-top:2px">
+                ${itemCount} item(s) shared · ${s.score} points
+              </div>
+            </div>
+            <a class="btn btn-primary btn-sm" href="lender.html?id=${s.user.id}">
+              View Profile & Items →
+            </a>
+          </div>`;
+        })
+        .join("");
+    }
+    })();
+  </script>
+</body>
+</html>

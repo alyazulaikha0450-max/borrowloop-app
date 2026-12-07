@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Chat</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">Chat with Lender</h1>
+    <p class="page-sub" id="chat-sub">Ask about the item, pickup location, meeting time, or anything else.</p>
+
+    <div style="max-width:640px">
+      <div class="chat-box">
+        <div class="chat-head" id="chat-head"></div>
+        <div class="chat-msgs" id="chat-msgs"></div>
+        <div class="chat-input">
+          <label class="chat-attach-btn" title="Send a photo or file (e.g. QR payment screenshot)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            <input type="file" id="attach-input" accept="image/*,.pdf" style="display:none" />
+          </label>
+          <input id="msg-input" placeholder="Type a message or attach a file..." />
+          <button class="btn btn-primary" id="send-btn">Send</button>
+        </div>
+      </div>
+      <div style="display:flex; gap:10px; margin-top:14px">
+        <button class="btn btn-outline" id="back-btn">← Back to Request</button>
+        <button class="btn btn-primary" id="submit-btn">Submit Request</button>
+      </div>
+      <p class="page-sub" id="no-pending"></p>
+    </div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    (async () => {
+    if (await requireLogin()) {
+      renderNav("chat.html");
+      const me = await currentUser();
+      const params = new URLSearchParams(location.search);
+      const itemId = parseInt(params.get("item"));
+      // "with" = the OTHER participant; guards against the item's lender opening
+      // a chat on their own item and deriving "other = lender = themselves"
+      const withParam = parseInt(params.get("with"));
+      const pending = JSON.parse(sessionStorage.getItem("borrowloop_pending") || "null");
+
+      const db = await loadDB();
+      const item = getItem(db, itemId);
+
+      if (!item) {
+        document.getElementById("chat-sub").textContent = "Item not found.";
+        document.getElementById("submit-btn").disabled = true;
+        return;
+      }
+
+      const lender = withParam ? getUser(db, withParam) : getUser(db, item.lenderId);
+      if (!lender || lender.id === me.id) {
+        document.getElementById("chat-sub").textContent =
+          "This conversation is with yourself — open it from My Chats instead.";
+        document.getElementById("submit-btn").disabled = true;
+        return;
+      }
+
+      document.getElementById("chat-sub").textContent =
+        `About "${item.name}" — ${lender.fullName} (${lender.faculty})`;
+
+      document.getElementById("chat-head").innerHTML = `
+        ${avatarHTML(lender, 34)}
+        <div>
+          <div>${lender.fullName}</div>
+          <div style="font-weight:400;font-size:0.78rem;color:var(--muted)">${lender.faculty}</div>
+        </div>`;
+
+      const QUICK = [
+        "Hi! Where can we meet for pickup?",
+        "Is the item still available?",
+        "Can I borrow it a bit longer?",
+      ];
+
+      const tKey = chatThreadKey(me.id, lender.id, itemId);
+
+      function escapeHTML(s) {
+        return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+
+      function attachmentHTML(m) {
+        if (!m.attachment) return "";
+        const a = m.attachment;
+        if (a.type === "image") {
+          return `<a href="${a.dataUrl}" target="_blank" title="Open image"><img src="${a.dataUrl}" class="msg-attach-img" alt="${escapeHTML(a.name || "image")}" /></a>`;
+        }
+        return `<a class="msg-attach-file" href="${a.dataUrl}" download="${escapeHTML(a.name || "file")}">📎 ${escapeHTML(a.name || "file")} (click to download)</a>`;
+      }
+
+      function renderMsgs(thread) {
+        const msgs = thread ? thread.messages : [];
+        const box = document.getElementById("chat-msgs");
+        box.innerHTML = msgs.length
+          ? msgs.map((m) => {
+              const mine = m.fromId === me.id;
+              const name = mine ? "You" : lender.fullName.split(" ")[0];
+              return `<div class="msg ${mine ? "me" : "them"}"><span class="msg-sender">${escapeHTML(name)}</span>${escapeHTML(m.text)}${attachmentHTML(m)}<span class="msg-time">${new Date(m.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></div>`;
+            }).join("")
+          : `<div style="text-align:center;color:var(--muted);font-size:0.88rem;padding:20px">
+              No messages yet — send the first message below.<br><br>
+              ${QUICK.map((q) => `<button class="btn btn-outline btn-sm" style="margin:3px" onclick="quickAsk('${q.replace(/'/g, "\\'")}')">${q}</button>`).join("")}
+            </div>`;
+        box.scrollTop = box.scrollHeight;
+      }
+
+      async function refresh() {
+        const db2 = await loadDB();
+        renderMsgs(getThread(db2, tKey));
+        // reading the chat clears its unread count
+        markThreadRead(tKey);
+        if (typeof updateChatBadge === "function") updateChatBadge(unreadCount(db2, me.id));
+        return db2;
+      }
+
+      window.quickAsk = function (text) {
+        document.getElementById("msg-input").value = text;
+        send();
+      };
+
+      /* attach a photo (compressed) or small file (e.g. QR payment screenshot) */
+      let pendingAttachment = null;
+      const attachInput = document.getElementById("attach-input");
+      attachInput.addEventListener("change", (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const isImage = file.type.startsWith("image/");
+        if (isImage) {
+          // images are compressed like item pictures to keep the db small
+          fileToDataUrl(file, 640, (dataUrl) => {
+            pendingAttachment = { type: "image", name: file.name, dataUrl };
+            toast("Photo attached — press Send.");
+            document.getElementById("msg-input").placeholder = "Photo attached — add a message or just press Send...";
+          });
+        } else if (file.size <= 500 * 1024) {
+          // non-image files up to 500KB
+          const reader = new FileReader();
+          reader.onload = () => {
+            pendingAttachment = { type: "file", name: file.name, dataUrl: reader.result };
+            toast("File attached — press Send.");
+            document.getElementById("msg-input").placeholder = "File attached — add a message or just press Send...";
+          };
+          reader.readAsDataURL(file);
+        } else {
+          toast("File is too large (max 500KB). Please send a smaller file or a photo.");
+        }
+        attachInput.value = "";
+      });
+
+      async function send() {
+        const input = document.getElementById("msg-input");
+        const text = input.value.trim();
+        if (!text && !pendingAttachment) return;
+        input.value = "";
+        const attachment = pendingAttachment;
+        pendingAttachment = null;
+        input.placeholder = "Type a message or attach a file...";
+        // message + attachment go straight to the shared cloud — the real lender
+        // replies from their own browser; no automatic reply here.
+        await sendChatMessage(tKey, me.id, text, attachment);
+        markThreadRead(tKey);
+        await refresh();
+      }
+
+      document.getElementById("send-btn").onclick = send;
+      document.getElementById("msg-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") send();
+      });
+
+      // live sync: pull new messages from the cloud every few seconds
+      // so the conversation updates while both users are chatting
+      let lastCount = -1;
+      const stopWatch = watchDB((db2) => {
+        const t = getThread(db2, tKey);
+        const count = t ? t.messages.length : 0;
+        if (count !== lastCount) {
+          lastCount = count;
+          renderMsgs(t);
+          markThreadRead(tKey);
+          if (typeof updateChatBadge === "function") updateChatBadge(unreadCount(db2, me.id));
+        }
+      }, 3000);
+
+      document.getElementById("back-btn").onclick = () => {
+        history.back();
+      };
+
+      const submitBtn = document.getElementById("submit-btn");
+      if (pending && pending.itemId === itemId) {
+        submitBtn.onclick = async () => {
+          const db2 = await loadDB();
+          db2.requests.push({
+            id: db2.nextId++,
+            itemId: item.id,
+            itemName: item.name,
+            borrowerId: me.id,
+            lenderId: item.lenderId,
+            duration: parseInt(pending.duration) || 7,
+            startDate: pending.start,
+            returnDate: pending.return,
+            status: "pending",
+            createdAt: Date.now(),
+          });
+          await saveDB(db2);
+          sessionStorage.removeItem("borrowloop_pending");
+          toast("Request submitted! Track it in Borrow History.");
+          setTimeout(() => (location.href = "history.html"), 900);
+        };
+      } else {
+        document.getElementById("no-pending").textContent =
+          "You opened this chat directly — go back to Browse and click Request on an item to submit a borrowing request.";
+        submitBtn.classList.add("btn-muted");
+        submitBtn.disabled = true;
+      }
+
+      await refresh();
+    }
+    })();
+  </script>
+</body>
+</html>

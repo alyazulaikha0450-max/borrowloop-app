@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Sign In / Sign Up</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div class="auth-wrap">
+    <div class="auth-slideshow" id="slideshow"></div>
+
+    <div class="auth-card">
+      <div id="brand-slot" data-href="index.html"></div>
+      <p class="auth-sub">Student-to-student borrowing platform for USIM students</p>
+      <div class="form-error" id="auth-error"></div>
+
+      <!-- LOGIN FORM -->
+      <form id="login-form">
+        <div class="field">
+          <label>University Email</label>
+          <input id="login-email" type="email" placeholder="e.g. 2314567@raudah.usim.edu.my" required />
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input id="login-password" type="password" placeholder="Your password" required />
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Sign In</button>
+        <p class="auth-switch" style="margin-top:12px">Forgot your password? <a href="#" id="show-forgot">Reset it here</a></p>
+        <p class="auth-switch">New to BorrowLoop? <a href="#" id="show-signup">Sign up here</a></p>
+        <p class="auth-switch" style="margin-top:10px; font-size:0.8rem">
+          New here? <a href="#" id="show-signup">Create an account</a> — or <a href="main.html" id="guest-link">continue as guest</a>
+        </p>
+      </form>
+
+      <!-- SIGNUP FORM -->
+      <form id="signup-form" style="display:none">
+        <div class="field">
+          <label>Full Name (uppercase letters only)</label>
+          <input id="su-name" placeholder="e.g. AHMAD DANISH" required />
+          <p class="hint">Will be stored in UPPERCASE automatically.</p>
+        </div>
+        <div class="field">
+          <label>University Email</label>
+          <input id="su-email" type="email" placeholder="e.g. 2314567@raudah.usim.edu.my" required />
+          <p class="hint">Format: matrixnumber@raudah.usim.edu.my</p>
+        </div>
+        <div class="field">
+          <label>Faculty</label>
+          <select id="su-faculty"></select>
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input id="su-password" type="password" placeholder="Minimum 8 characters" required minlength="8" />
+          <p class="hint">At least 1 uppercase, 1 lowercase, 1 number and 1 special character.</p>
+        </div>
+        <div class="field">
+          <label>Confirm Password</label>
+          <input id="su-password2" type="password" placeholder="Repeat your password" required minlength="8" />
+        </div>
+        <button class="btn btn-green btn-block" type="submit">Create Account</button>
+        <p class="auth-switch">Already have an account? <a href="#" id="show-login">Sign in here</a></p>
+      </form>
+
+      <!-- FORGOT PASSWORD FORM -->
+      <form id="forgot-form" style="display:none" novalidate>
+        <h3 style="margin-bottom:6px">Reset your password</h3>
+        <p class="auth-sub" style="margin-bottom:12px" id="forgot-step-hint">Enter your university email, then confirm your identity to set a new password.</p>
+
+        <div class="field" id="fp-email-field">
+          <label>University Email</label>
+          <input id="fp-email" type="email" placeholder="e.g. 2314567@raudah.usim.edu.my" required />
+        </div>
+
+        <div class="field" id="fp-verify-field" style="display:none">
+          <label id="fp-verify-label">Verification</label>
+          <input id="fp-verify" placeholder="Your answer" required />
+          <p class="hint" id="fp-verify-hint"></p>
+        </div>
+
+        <div class="field" id="fp-newpw-field" style="display:none">
+          <label>New Password</label>
+          <input id="fp-newpw" type="password" placeholder="Minimum 8 characters" required minlength="8" />
+          <p class="hint">At least 1 uppercase, 1 lowercase, 1 number and 1 special character.</p>
+        </div>
+        <div class="field" id="fp-newpw2-field" style="display:none">
+          <label>Confirm New Password</label>
+          <input id="fp-newpw2" type="password" placeholder="Repeat your new password" required minlength="8" />
+        </div>
+
+        <button class="btn btn-primary btn-block" type="submit" id="fp-submit">Continue</button>
+        <p class="auth-switch">Remembered it? <a href="#" id="forgot-back-login">Back to sign in</a></p>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    // redirect if already signed in — login persists across browser restarts
+    currentUser().then((u) => { if (u) window.location.href = "main.html"; });
+
+    // ------- background photo slideshow -------
+    // A CSS gradient fallback always renders instantly, even offline;
+    // photos are a progressive enhancement loaded only when reachable.
+    const SLIDES = [
+      "https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1600&q=70",
+      "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?auto=format&fit=crop&w=1600&q=70",
+      "https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?auto=format&fit=crop&w=1600&q=70",
+      "https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&fit=crop&w=1600&q=70",
+    ];
+    const slideWrap = document.getElementById("slideshow");
+    let imagesOk = false;
+    const preloaded = [];
+    SLIDES.forEach((url, i) => {
+      const d = document.createElement("div");
+      d.className = "slide slide-fallback" + (i === 0 ? " visible" : "");
+      slideWrap.appendChild(d);
+      const img = new Image();
+      img.onload = () => {
+        preloaded[i] = true;
+        if (preloaded.every(Boolean)) {
+          // only switch to photos once ALL are loaded, so slow/blocked
+          // connections keep the instant gradient background
+          imagesOk = true;
+          d.classList.remove("slide-fallback");
+          d.style.backgroundImage = `url('${url}')`;
+          if (i === 0) d.classList.add("visible");
+          if (imagesOk) {
+            slideWrap.querySelectorAll(".slide").forEach((s) => s.classList.add("photo"));
+          }
+        }
+      };
+      img.src = url;
+    });
+    let cur = 0;
+    setInterval(() => {
+      if (!imagesOk) return;
+      const slides = slideWrap.children;
+      slides[cur].classList.remove("visible");
+      cur = (cur + 1) % slides.length;
+      slides[cur].classList.add("visible");
+    }, 4000);
+
+    // faculty dropdown
+    const suFac = document.getElementById("su-faculty");
+    FACULTIES.forEach((f) => {
+      const o = document.createElement("option");
+      o.value = f; o.textContent = f;
+      suFac.appendChild(o);
+    });
+
+    const PALETTE = ["#7a8b5c","#b3574d","#c2a878","#6b8f5e","#a3765a","#5e7d8f","#8f5e77","#6d8258"];
+
+    function showErr(msg) {
+      const e = document.getElementById("auth-error");
+      e.textContent = msg;
+      e.classList.add("show");
+    }
+    function clearErr() {
+      document.getElementById("auth-error").classList.remove("show");
+    }
+
+    document.getElementById("show-signup").onclick = (e) => {
+      e.preventDefault(); clearErr();
+      document.getElementById("login-form").style.display = "none";
+      document.getElementById("forgot-form").style.display = "none";
+      document.getElementById("signup-form").style.display = "block";
+    };
+    document.getElementById("show-login").onclick = (e) => {
+      e.preventDefault(); clearErr();
+      document.getElementById("signup-form").style.display = "none";
+      document.getElementById("forgot-form").style.display = "none";
+      document.getElementById("login-form").style.display = "block";
+    };
+    document.getElementById("show-forgot").onclick = (e) => {
+      e.preventDefault(); clearErr(); fpResetSteps();
+      document.getElementById("login-form").style.display = "none";
+      document.getElementById("signup-form").style.display = "none";
+      document.getElementById("forgot-form").style.display = "block";
+    };
+    document.getElementById("forgot-back-login").onclick = (e) => {
+      e.preventDefault(); clearErr(); fpResetSteps();
+      document.getElementById("forgot-form").style.display = "none";
+      document.getElementById("login-form").style.display = "block";
+    };
+
+    /* ---------- forgot password: email -> verify identity -> new password ----------
+       Identity check: the account's registered full name (the only info every
+       account has that the owner knows and others don't). */
+    let fpUser = null;
+    let fpStep = 1; // 1=email, 2=verify, 3=new password
+
+    function fpResetSteps() {
+      fpUser = null;
+      fpStep = 1;
+      document.getElementById("fp-email-field").style.display = "block";
+      document.getElementById("fp-verify-field").style.display = "none";
+      document.getElementById("fp-newpw-field").style.display = "none";
+      document.getElementById("fp-newpw2-field").style.display = "none";
+      document.getElementById("fp-verify").value = "";
+      document.getElementById("fp-newpw").value = "";
+      document.getElementById("fp-newpw2").value = "";
+      document.getElementById("fp-submit").textContent = "Continue";
+      document.getElementById("forgot-step-hint").textContent =
+        "Enter your university email, then confirm your identity to set a new password.";
+    }
+
+    document.getElementById("forgot-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+      clearErr();
+
+      if (fpStep === 1) {
+        // step 1: look up the account by email
+        const db = await loadDB();
+        const email = document.getElementById("fp-email").value.trim().toLowerCase();
+        const user = db.users.find((u) => u.email.toLowerCase() === email);
+        if (!user) return showErr("No account found with that university email.");
+        fpUser = user;
+        // step 2: ask for the full name registered on the account
+        fpStep = 2;
+        document.getElementById("fp-email-field").style.display = "none";
+        document.getElementById("fp-verify-field").style.display = "block";
+        document.getElementById("fp-verify-label").textContent = "What is the FULL NAME registered on this account?";
+        document.getElementById("fp-verify-hint").textContent = "e.g. AHMAD DANISH — exactly as you wrote it during sign up (uppercase).";
+        document.getElementById("fp-submit").textContent = "Verify";
+        document.getElementById("forgot-step-hint").textContent =
+          `Account found: ${user.email}. Answer the security question below to continue.`;
+        return;
+      }
+
+      if (fpStep === 2) {
+        // step 2: check the full name matches the account
+        const answer = document.getElementById("fp-verify").value.trim().replace(/\s+/g, " ").toUpperCase();
+        if (answer !== fpUser.fullName) {
+          return showErr("That full name does not match this account. Check your spelling (it must match your sign-up name exactly).");
+        }
+        // step 3: set the new password
+        fpStep = 3;
+        document.getElementById("fp-verify-field").style.display = "none";
+        document.getElementById("fp-newpw-field").style.display = "block";
+        document.getElementById("fp-newpw2-field").style.display = "block";
+        document.getElementById("fp-submit").textContent = "Set New Password";
+        document.getElementById("forgot-step-hint").textContent =
+          "Identity confirmed! Choose a new password for your account.";
+        return;
+      }
+
+      // step 3: validate + save the new password to the shared database
+      const pw = document.getElementById("fp-newpw").value;
+      const pw2 = document.getElementById("fp-newpw2").value;
+      const pwErr = passwordError(pw);
+      if (pwErr) return showErr(pwErr);
+      if (pw !== pw2) return showErr("Passwords do not match.");
+
+      const db = await loadDB();
+      const user = db.users.find((u) => u.id === fpUser.id);
+      if (!user) return showErr("Account no longer exists. Please sign up again.");
+      user.password = pw;
+      await saveDB(db);
+      toast("Password updated! You can sign in with your new password now.");
+      fpResetSteps();
+      document.getElementById("forgot-form").style.display = "none";
+      document.getElementById("login-form").style.display = "block";
+      document.getElementById("login-email").value = user.email;
+      } catch (fpErr) {
+        showErr("Reset error: " + fpErr.message);
+      }
+    });
+
+    function afterAuthRedirect() {
+      const back = sessionStorage.getItem("borrowloop_after_login");
+      sessionStorage.removeItem("borrowloop_after_login");
+      window.location.href = back && back !== "index.html" ? back : "main.html";
+    }
+
+    document.getElementById("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault(); clearErr();
+      const db = await loadDB();
+      const email = document.getElementById("login-email").value.trim().toLowerCase();
+      const pw = document.getElementById("login-password").value;
+      const user = db.users.find((u) => u.email.toLowerCase() === email);
+      if (!user) return showErr("No account found with that university email. Sign up first or use a demo account.");
+      if (user.password !== pw) return showErr("Incorrect password for that email.");
+      setSession(user.id);
+      afterAuthRedirect();
+    });
+
+    document.getElementById("signup-form").addEventListener("submit", async (e) => {
+      e.preventDefault(); clearErr();
+      const db = await loadDB();
+      const fullName = document.getElementById("su-name").value.trim().replace(/\s+/g, " ").toUpperCase();
+      const email = document.getElementById("su-email").value.trim().toLowerCase();
+      const pw = document.getElementById("su-password").value;
+      const pw2 = document.getElementById("su-password2").value;
+
+      if (!fullName || fullName.split(" ").length < 2) return showErr("Please enter your full name (at least 2 words).");
+      const emailErr = universityEmailError(email);
+      if (emailErr) return showErr(emailErr);
+      if (db.users.some((u) => u.email.toLowerCase() === email)) return showErr("That university email is already registered.");
+      const pwErr = passwordError(pw);
+      if (pwErr) return showErr(pwErr);
+      if (pw !== pw2) return showErr("Passwords do not match.");
+
+      const user = {
+        id: db.nextId++,
+        email,
+        fullName,
+        faculty: suFac.value,
+        profileColor: PALETTE[db.users.length % PALETTE.length],
+        password: pw,
+        profilePic: null,
+        favourites: [],
+        joinedAt: Date.now(),
+      };
+      db.users.push(user);
+      await saveDB(db);
+      setSession(user.id);
+      afterAuthRedirect();
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Settings</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">⚙️ Settings</h1>
+    <p class="page-sub">Update your account and profile here.</p>
+
+    <div class="form-card" style="max-width:560px">
+      <div class="settings-row">
+        <div id="pf-avatar"></div>
+        <div>
+          <div style="font-weight:700" id="pf-name"></div>
+          <div style="color:var(--muted);font-size:0.85rem" id="pf-email"></div>
+        </div>
+      </div>
+
+      <form id="pic-form" class="field">
+        <label>Profile picture</label>
+        <input id="set-pic" type="file" accept="image/*" />
+        <button class="btn btn-outline btn-sm" type="submit" style="margin-top:8px">Upload Picture</button>
+      </form>
+
+      <form id="settings-form" style="margin-top:16px">
+        <div class="field">
+          <label>Full Name (uppercase only)</label>
+          <input id="set-name" required />
+          <p class="hint">Stored in UPPERCASE automatically.</p>
+        </div>
+        <div class="field">
+          <label>University Email (cannot be changed)</label>
+          <input id="set-email" disabled />
+        </div>
+        <div class="field">
+          <label>Faculty</label>
+          <select id="set-faculty"></select>
+        </div>
+        <div class="field">
+          <label>New Password (leave blank to keep current)</label>
+          <input id="set-password" type="password" placeholder="Minimum 8 characters" />
+          <p class="hint">At least 1 uppercase, 1 lowercase, 1 number and 1 special character.</p>
+        </div>
+        <button class="btn btn-primary" type="submit">Save Changes</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    (async () => {
+    if (await requireLogin()) {
+      renderNav("settings.html");
+      const me = await currentUser();
+
+      const facSel = document.getElementById("set-faculty");
+      FACULTIES.forEach((f) => {
+        const o = document.createElement("option");
+        o.value = f; o.textContent = f;
+        if (f === me.faculty) o.selected = true;
+        facSel.appendChild(o);
+      });
+
+      async function renderHeader() {
+        const db = await loadDB();
+        const u = getUser(db, me.id);
+        document.getElementById("pf-avatar").innerHTML = avatarHTML(u, 64);
+        document.getElementById("pf-name").textContent = u.fullName;
+        document.getElementById("pf-email").textContent = u.email;
+        document.getElementById("set-name").value = u.fullName;
+        document.getElementById("set-email").value = u.email;
+      }
+      await renderHeader();
+
+      document.getElementById("pic-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const file = document.getElementById("set-pic").files[0];
+        if (!file) return toast("Choose an image file first.");
+        fileToDataUrl(file, 256, async (dataUrl) => {
+          const db = await loadDB();
+          getUser(db, me.id).profilePic = dataUrl;
+          await saveDB(db);
+          await renderHeader();
+          renderNav("settings.html");
+          toast("Profile picture updated!");
+        });
+      });
+
+      document.getElementById("settings-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = document.getElementById("set-name").value.trim().replace(/\s+/g, " ").toUpperCase();
+        const pw = document.getElementById("set-password").value;
+        if (!name || name.split(" ").length < 2) return toast("Full name must have at least 2 words.");
+        if (pw) {
+          const err = passwordError(pw);
+          if (err) return toast(err);
+        }
+        const db = await loadDB();
+        const u = getUser(db, me.id);
+        u.fullName = name;
+        u.faculty = facSel.value;
+        if (pw) u.password = pw;
+        await saveDB(db);
+        document.getElementById("set-password").value = "";
+        await renderHeader();
+        renderNav("settings.html");
+        toast("Profile updated!");
+      });
+    }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — My Chats</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">💬 My Chats</h1>
+    <p class="page-sub">Every conversation you've had with other students. Click one to continue chatting — new messages arrive live.</p>
+    <div id="chat-list"></div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    (async () => {
+    if (await requireLogin()) {
+      renderNav("chats.html");
+      const me = await currentUser();
+
+      async function render() {
+        const db = await loadDB();
+        db.chats = db.chats || [];
+        const lastRead = readLastRead();
+        // parse keys: chat_<minId>_<maxId>_<itemId>
+        const myThreads = db.chats
+          .map((t) => {
+            const parts = t.key.split("_");
+            const idA = parseInt(parts[1]);
+            const idB = parseInt(parts[2]);
+            const itemId = parseInt(parts[3]);
+            const otherId = idA === me.id ? idB : idA;
+            const msgs = t.messages || [];
+            const lastMsg = msgs[msgs.length - 1] || null;
+            const last = lastRead[t.key] || 0;
+            const unread = msgs.filter((m) => m.fromId !== me.id && m.ts > last).length;
+            return { thread: t, otherId, itemId, lastMsg, unread };
+          })
+          // skip broken self-threads (both participants are the same user)
+          .filter((x) => x.otherId !== me.id)
+          .filter((x) => x.thread.key.split("_")[1] == me.id || x.thread.key.split("_")[2] == me.id)
+          .filter((x) => getUser(db, x.otherId))
+          .sort((a, b) => (b.lastMsg ? b.lastMsg.ts : 0) - (a.lastMsg ? a.lastMsg.ts : 0));
+
+        const list = document.getElementById("chat-list");
+        if (!myThreads.length) {
+          list.innerHTML = `<p class="page-sub">No chats yet. Open an item on <a href="main.html">Browse</a>, click <b>Request</b>, then <b>Chat Lender</b> to start one. When the other student replies, you'll see a red badge with the number of new messages on the 💬 icon above.</p>`;
+          return;
+        }
+
+        list.innerHTML = myThreads.map((x) => {
+          const other = getUser(db, x.otherId);
+          // wish threads use pseudo item id 900000+wishId
+          const isWish = x.itemId >= 900000;
+          const wish = isWish ? getWish(db, x.itemId - 900000) : null;
+          const item = getItem(db, x.itemId);
+          const topic = isWish ? (wish ? `wish: ${wish.name}` : "a wish") : (item ? item.name : "an item");
+          // always carry the other participant's id so the chat page opens THIS
+          // exact conversation, never re-derives it from the item/wish owner
+          const href = isWish
+            ? `chat-wish.html?wish=${x.itemId - 900000}&with=${x.otherId}`
+            : `chat.html?item=${x.itemId}&with=${x.otherId}`;
+          const preview = x.lastMsg
+            ? ((x.lastMsg.fromId === me.id ? "You: " : other.fullName.split(" ")[0] + ": ") + x.lastMsg.text)
+            : "No messages yet";
+          const when = x.lastMsg ? new Date(x.lastMsg.ts).toLocaleString() : "";
+          const unreadBadge = x.unread > 0 ? `<span class="chat-unread">${x.unread}</span>` : "";
+          return `
+          <a class="hist-row" href="${href}" style="display:flex;align-items:center;color:var(--text)">
+            ${avatarHTML(other, 42)}
+            <div class="hist-main">
+              <div class="h-name">${other.fullName} <span style="color:var(--muted);font-weight:400;font-size:0.82rem">· about ${topic}</span></div>
+              <div class="h-meta">${preview}</div>
+            </div>
+            ${unreadBadge}
+            <span class="h-meta">${when}</span>
+          </a>`;
+        }).join("");
+      }
+
+      await render();
+
+      // live: refresh the list + navbar badge whenever the cloud changes
+      watchDB(() => {
+        render();
+      }, 5000);
+    }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — History</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">🕘 History</h1>
+    <p class="page-sub">Everything you've borrowed — current borrows first (red = overdue), then your full history below.</p>
+
+    <h2 class="page-title" style="font-size:1.15rem;margin-top:26px">Currently borrowing</h2>
+    <p class="page-sub" style="margin-bottom:10px">Items you are borrowing right now. Red means the return date has passed — return it ASAP!</p>
+    <div id="current-list"></div>
+
+    <h2 class="page-title" style="font-size:1.15rem;margin-top:30px">Borrow history</h2>
+    <div id="hist-list"></div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    (async () => {
+    if (await requireLogin()) {
+      renderNav("history.html");
+      const me = await currentUser();
+
+      async function render() {
+        const db = await loadDB();
+        const all = (db.requests || [])
+          .filter((r) => r.borrowerId === me.id)
+          .sort((a, b) => b.createdAt - a.createdAt);
+        const current = all.filter(isBorrowCurrent);
+        const past = all.filter((r) => !isBorrowCurrent(r));
+
+        /* ---------- currently borrowing ---------- */
+        const cList = document.getElementById("current-list");
+        if (!current.length) {
+          cList.innerHTML = `<p class="page-sub">You're not borrowing anything right now. <a href="main.html" style="font-weight:700">Browse items</a> to make your first request.</p>`;
+        } else {
+          cList.innerHTML = current.map((r) => {
+            const item = getItem(db, r.itemId);
+            const lender = getUser(db, r.lenderId);
+            const overdue = isRequestOverdue(r);
+            return `
+            <div class="hist-row ${overdue ? "row-due-overdue" : "row-due-ok"}">
+              <div class="hist-main">
+                <div class="h-name">${r.itemName} ${overdue ? '<span class="badge badge-overdue">OVERDUE</span>' : ""}</div>
+                <div class="h-meta">
+                  ${r.duration} day(s) · ${r.startDate} → ${r.returnDate} ·
+                  lender: <a href="lender.html?id=${lender.id}" style="font-weight:600">${lender.fullName}</a> (${lender.faculty})
+                </div>
+                <div class="h-meta">${overdue ? "⚠️ Return date has passed — please return the item to the lender." : "In due — return by " + r.returnDate}</div>
+              </div>
+              <span class="status-chip status-${r.status === "completed" ? "returned" : "pending"}">
+                ${r.status === "completed" ? "Returned" : "Pending"}
+              </span>
+              ${item && item.available ? `<button class="btn btn-green btn-sm" onclick="reborrow(${item.id})">↻ Reborrow</button>` : `<button class="btn btn-muted btn-sm" disabled title="Item is currently unavailable">↻ Reborrow</button>`}
+            </div>`;
+          }).join("");
+        }
+
+        /* ---------- full history ---------- */
+        const list = document.getElementById("hist-list");
+        if (!past.length) {
+          list.innerHTML = `<p class="page-sub">No past borrows yet — completed and past requests will appear here.</p>`;
+          return;
+        }
+
+        list.innerHTML = past.map((r) => {
+          const item = getItem(db, r.itemId);
+          const lender = getUser(db, r.lenderId);
+          const canReborrow = item && item.available;
+          return `
+          <div class="hist-row">
+            <div class="hist-main">
+              <div class="h-name">${r.itemName}</div>
+              <div class="h-meta">
+                ${r.duration} day(s) · ${r.startDate} → ${r.returnDate} ·
+                lender: <a href="lender.html?id=${lender.id}" style="font-weight:600">${lender.fullName}</a> (${lender.faculty})
+              </div>
+              <div class="h-meta">Requested ${fmtDate(r.createdAt)}</div>
+            </div>
+            <span class="status-chip status-${r.status === "completed" ? "returned" : "pending"}">
+              ${r.status === "completed" ? "Returned" : "Pending"}
+            </span>
+            <button class="btn ${canReborrow ? "btn-green" : "btn-muted"} btn-sm" ${canReborrow ? `onclick="reborrow(${item.id})"` : "disabled title='Item is currently unavailable'"}>
+              ↻ Reborrow
+            </button>
+          </div>`;
+        }).join("");
+      }
+
+      window.reborrow = async function (itemId) {
+        const db = await loadDB();
+        const item = getItem(db, itemId);
+        const last = (db.requests || [])
+          .filter((r) => r.borrowerId === me.id && r.itemId === itemId)
+          .sort((a, b) => b.createdAt - a.createdAt)[0];
+        const duration = last ? Math.min(last.duration, item.maxDays || 14) : Math.min(7, item.maxDays || 14);
+        db.requests.push({
+          id: db.nextId++,
+          itemId,
+          itemName: item.name,
+          borrowerId: me.id,
+          lenderId: item.lenderId,
+          duration,
+          startDate: last ? last.startDate : new Date().toISOString().slice(0, 10),
+          returnDate: last ? last.returnDate : new Date(Date.now() + duration * 86400000).toISOString().slice(0, 10),
+          status: "pending",
+          createdAt: Date.now(),
+        });
+        await saveDB(db);
+        render();
+        toast(`Reborrow request for "${item.name}" submitted!`);
+      };
+
+      await render();
+    }
+    })();
+  </script>
+</body>
+</html>

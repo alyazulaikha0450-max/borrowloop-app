@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Wishlist</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">🙋 Item Wishlist</h1>
+    <p class="page-sub">
+      Looking for something nobody has listed yet? Post it here.
+      When a lender notices they have it to lend, they can chat with you directly.
+    </p>
+
+    <!-- Post a wish (logged-in users only) -->
+    <div class="form-card" id="wish-form-card" style="max-width:560px;display:none">
+      <h3 style="margin-bottom:12px">Post a new wish</h3>
+      <form id="wish-form">
+        <div class="field">
+          <label>Item you're looking for *</label>
+          <input id="wish-name" placeholder="e.g. Mini Sewing Machine" required />
+        </div>
+        <div class="field">
+          <label>Details / why you need it *</label>
+          <textarea id="wish-note" placeholder="e.g. Needed for a costume project, for about 3 days around week 10." required></textarea>
+        </div>
+        <div style="display:flex;gap:10px">
+          <button class="btn btn-primary" type="submit" style="flex:1">Post Wish</button>
+        </div>
+      </form>
+    </div>
+    <div id="wish-login-hint" style="display:none">
+      <p class="page-sub"><a href="index.html">Sign in</a> to post what you're looking for. You can still browse everyone's wishes below.</p>
+    </div>
+
+    <h2 class="page-title" style="font-size:1.15rem;margin-top:30px">What students are looking for</h2>
+    <div id="wish-list"></div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    renderNav("wishlist.html");
+    currentUser().then((me) => { window.me = me; init(me); });
+
+    async function init(me) {
+
+    if (me) {
+      document.getElementById("wish-form-card").style.display = "block";
+    } else {
+      document.getElementById("wish-login-hint").style.display = "block";
+    }
+
+    function escapeHTML(s) {
+      return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    async function renderWishes() {
+      const db = await loadDB();
+      db.wishes = db.wishes || [];
+      const wishes = [...db.wishes].sort((a, b) => b.createdAt - a.createdAt);
+
+      const list = document.getElementById("wish-list");
+      if (!wishes.length) {
+        list.innerHTML = `<p class="page-sub">No wishes posted yet${me ? " — be the first!" : "."}</p>`;
+        return;
+      }
+
+      list.innerHTML = wishes.map((w) => {
+        const requester = getUser(db, w.requesterId);
+        const mine = me && w.requesterId === me.id;
+        // lenders see a chat button; the requester sees delete on their own wishes
+        const chatBtn = me && !mine
+          ? `<a class="btn btn-primary btn-sm" href="chat-wish.html?wish=${w.id}&with=${w.requesterId}">💬 Chat with requester</a>`
+          : "";
+        const delBtn = mine
+          ? `<button class="btn btn-outline btn-sm" onclick="deleteWish(${w.id})">Delete</button>`
+          : "";
+        return `
+        <div class="hist-row" style="align-items:flex-start">
+          <div class="hist-main">
+            <div class="h-name">🔍 ${escapeHTML(w.name)}</div>
+            <div class="h-meta">${escapeHTML(w.note)}</div>
+            <div class="h-meta">Wanted by ${requester ? requester.fullName : "unknown"} (${requester ? requester.faculty : ""}) · ${fmtDate(w.createdAt)}</div>
+          </div>
+          ${chatBtn}
+          ${delBtn}
+        </div>`;
+      }).join("");
+    }
+
+    window.deleteWish = async function (wishId) {
+      if (!requireLoginForAction()) return;
+      const db = await loadDB();
+      db.wishes = db.wishes.filter((w) => !(w.id === wishId && w.requesterId === me.id));
+      await saveDB(db);
+      renderWishes();
+      toast("Wish removed.");
+    };
+
+    if (me) {
+      document.getElementById("wish-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = document.getElementById("wish-name").value.trim();
+        const note = document.getElementById("wish-note").value.trim();
+        if (!name || !note) return toast("Please fill in both fields.");
+
+        const db = await loadDB();
+        db.wishes = db.wishes || [];
+        db.wishes.push({
+          id: db.nextId++,
+          requesterId: me.id,
+          name,
+          note,
+          createdAt: Date.now(),
+        });
+        await saveDB(db);
+        document.getElementById("wish-form").reset();
+        renderWishes();
+        toast(`Wish posted! Lenders who have "${name}" can now chat with you.`);
+      });
+    }
+
+    renderWishes();
+    }
+  </script>
+</body>
+</html>

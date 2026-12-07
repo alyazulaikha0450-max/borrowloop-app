@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Saved Items</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">🔖 Saved Items</h1>
+    <p class="page-sub">Items you favourited from the Browse page. Tap ♥ on a card to remove it here too.</p>
+    <div class="item-grid" id="fav-grid"></div>
+  </div>
+
+  <!-- REQUEST MODAL -->
+  <div class="modal-backdrop" id="request-modal">
+    <div class="modal">
+      <button class="modal-close" id="rm-close">&times;</button>
+      <div id="rm-body"></div>
+    </div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    (async () => {
+    if (await requireLogin()) {
+      renderNav("saves.html");
+      const me = await currentUser();
+
+      async function renderFavs() {
+        const db = await loadDB();
+        const favs = (me.favourites || [])
+          .map((id) => getItem(db, id))
+          .filter(Boolean);
+
+        const grid = document.getElementById("fav-grid");
+        if (!favs.length) {
+          grid.innerHTML = `<p class="page-sub">No saved items yet. Go to <a href="main.html">Browse</a> and tap ♡ on items you like.</p>`;
+          return;
+        }
+        grid.innerHTML = favs.map((item) => {
+          const lender = getUser(db, item.lenderId);
+          return `
+          <div class="item-card">
+            ${itemPicHTML(item, "ic-img")}
+            <div class="ic-name">${item.name}</div>
+            <div class="ic-meta">Quantity: ${item.quantity} · Max ${item.maxDays} day(s) · by ${lender.fullName}</div>
+            <div class="ic-bottom">
+              <div>
+                <span class="badge badge-cat">${item.category}</span>
+                <span class="badge ${item.available ? "badge-available" : "badge-unavailable"}" style="margin-left:6px">
+                  ${item.available ? "Available" : "Unavailable"}
+                </span>
+              </div>
+              <button class="fav-btn faved" title="Remove from favourites" onclick="toggleFav(${item.id})">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+              </button>
+            </div>
+            <button class="btn ${item.available ? "btn-primary" : "btn-muted"} btn-sm" ${item.available ? "" : "disabled"}
+              onclick="openRequest(${item.id})">
+              ${item.available ? "Request" : "Borrowed"}
+            </button>
+          </div>`;
+        }).join("");
+      }
+
+      window.toggleFav = async function (itemId) {
+        // optimistic UI: instant visual change, then save
+        const btn = document.querySelector(`.fav-btn[onclick="toggleFav(${itemId})"]`);
+        if (btn) {
+          const willAdd = !btn.classList.contains("faved");
+          btn.classList.toggle("faved", willAdd);
+          const svg = btn.querySelector("svg");
+          if (svg) svg.setAttribute("fill", willAdd ? "currentColor" : "none");
+        }
+        const db = await loadDB();
+        toggleFavourite(db, me.id, itemId);
+        await saveDB(db);
+        renderFavs();
+        toast("Removed from favourites.");
+      };
+
+      /* request modal — same flow as Browse */
+      let reqItem = null;
+      window.openRequest = async function (itemId) {
+        const db = await loadDB();
+        reqItem = getItem(db, itemId);
+        const lender = getUser(db, reqItem.lenderId);
+        const today = new Date();
+        const iso = (d) => d.toISOString().slice(0, 10);
+        const maxDays = reqItem.maxDays || 14;
+        const defaultDays = Math.min(7, maxDays);
+
+        document.getElementById("rm-body").innerHTML = `
+          <h3>Borrow: ${reqItem.name}</h3>
+          <p class="page-sub" style="margin-bottom:14px">Fill in your borrowing period, then chat or submit.</p>
+          ${itemPicHTML(reqItem, "ic-img")}
+          <div class="detail-row"><div class="dr-label">Lender</div><div class="dr-value">${lender.fullName} (${lender.faculty})</div></div>
+          <div class="detail-row"><div class="dr-label">Max borrow days</div><div class="dr-value"><b>${maxDays} day(s)</b> (set by the lender)</div></div>
+          <div class="detail-row"><div class="dr-label">Lender's P/S</div><div class="dr-value">${reqItem.ps || "<i style='color:var(--muted)'>No special notes.</i>"}</div></div>
+          <div class="field" style="margin-top:16px">
+            <label>How long? (max ${maxDays} days)</label>
+            <input type="number" id="rm-duration" min="1" max="${maxDays}" value="${defaultDays}" />
+          </div>
+          <div class="field">
+            <label>Start date</label>
+            <input type="date" id="rm-start" value="${iso(today)}" min="${iso(today)}" />
+          </div>
+          <div class="field">
+            <label>Return date</label>
+            <input type="date" id="rm-return" value="${iso(new Date(today.getTime() + defaultDays * 86400000))}" min="${iso(today)}" />
+          </div>
+          <div style="display:flex; gap:10px; margin-top:18px">
+            <button class="btn btn-outline" style="flex:1" onclick="goChat(${reqItem.id})">💬 Chat Lender</button>
+            <button class="btn btn-primary" style="flex:1" onclick="submitRequest()">Submit Request</button>
+          </div>`;
+        document.getElementById("rm-start").onchange = syncReturn;
+        document.getElementById("rm-duration").onchange = syncReturn;
+        function syncReturn() {
+          const s = new Date(document.getElementById("rm-start").value);
+          let d = parseInt(document.getElementById("rm-duration").value) || defaultDays;
+          if (d > maxDays) {
+            d = maxDays;
+            document.getElementById("rm-duration").value = maxDays;
+            toast(`The lender allows a maximum of ${maxDays} days for this item.`);
+          }
+          document.getElementById("rm-return").value = new Date(s.getTime() + d * 86400000).toISOString().slice(0, 10);
+        }
+        document.getElementById("request-modal").classList.add("open");
+      };
+
+      window.goChat = function (itemId) {
+        const payload = {
+          itemId,
+          duration: document.getElementById("rm-duration").value,
+          start: document.getElementById("rm-start").value,
+          return: document.getElementById("rm-return").value,
+        };
+        sessionStorage.setItem("borrowloop_pending", JSON.stringify(payload));
+        window.location.href = `chat.html?item=${itemId}&with=${reqItem.lenderId}`;
+      };
+
+      window.submitRequest = async function () {
+        const duration = parseInt(document.getElementById("rm-duration").value);
+        const start = document.getElementById("rm-start").value;
+        const ret = document.getElementById("rm-return").value;
+        const maxDays = reqItem.maxDays || 14;
+        if (!duration || duration < 1) return toast("Please enter a valid borrowing duration.");
+        if (duration > maxDays) return toast(`The lender allows a maximum of ${maxDays} days for this item.`);
+        if (!start || !ret) return toast("Please set the start and return dates.");
+        const db = await loadDB();
+        db.requests.push({
+          id: db.nextId++,
+          itemId: reqItem.id,
+          itemName: reqItem.name,
+          borrowerId: me.id,
+          lenderId: reqItem.lenderId,
+          duration,
+          startDate: start,
+          returnDate: ret,
+          status: "pending",
+          createdAt: Date.now(),
+        });
+        await saveDB(db);
+        document.getElementById("request-modal").classList.remove("open");
+        toast("Request submitted! Check Borrow History to track it.");
+      };
+
+      document.getElementById("rm-close").onclick = () =>
+        document.getElementById("request-modal").classList.remove("open");
+      document.getElementById("request-modal").addEventListener("click", (e) => {
+        if (e.target.id === "request-modal") e.target.classList.remove("open");
+      });
+
+      await renderFavs();
+    }
+    })();
+  </script>
+</body>
+</html>

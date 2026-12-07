@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Add Item</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">Lend an Item</h1>
+    <p class="page-sub">Share what you have with fellow USIM students. Please follow the steps below strictly before submitting.</p>
+
+    <div class="steps">
+      <div class="step-title">⚠️ Steps you must strictly follow before submitting:</div>
+      <ol>
+        <li><b>Name of the item</b> — write the exact item name so borrowers can find it.</li>
+        <li><b>Quantity of the item</b> — how many units you are willing to lend.</li>
+        <li><b>Lender's faculty</b> — confirm your faculty (pre-filled from your profile).</li>
+        <li><b>Lender's P/S</b> — your personal note for this specific item (e.g. handle with care, pickup point). Different item, different P/S.</li>
+        <li><b>Picture of the item</b> — upload at least one real photo of the item (required).</li>
+        <li><b>Maximum borrow days</b> — set how long borrowers may keep it.</li>
+      </ol>
+    </div>
+
+    <div class="form-card" style="max-width:560px">
+      <form id="add-form">
+        <div class="field">
+          <label>1. Name of the item *</label>
+          <input id="ai-name" placeholder="e.g. Scientific Calculator" required />
+        </div>
+        <div class="field">
+          <label>2. Quantity of the item *</label>
+          <input id="ai-qty" type="number" min="1" max="99" placeholder="e.g. 2" required />
+        </div>
+        <div class="field">
+          <label>3. Lender's faculty *</label>
+          <select id="ai-faculty"></select>
+        </div>
+        <div class="field">
+          <label>4. Lender's P/S (personal note for this item) *</label>
+          <textarea id="ai-ps" placeholder="e.g. Return with the cover on. Pickup at Mahallah cafeteria after 5pm." required></textarea>
+          <p class="hint">This P/S only applies to this item — you can set a different one for each item you lend.</p>
+        </div>
+        <div class="field">
+          <label>5. Picture of the item *</label>
+          <input id="ai-pic" type="file" accept="image/*" required />
+          <p class="hint">A real photo helps borrowers know exactly what they'll get.</p>
+        </div>
+        <div class="field">
+          <label>6. Maximum borrow days *</label>
+          <input id="ai-maxdays" type="number" min="1" max="365" placeholder="e.g. 7" required />
+          <p class="hint">Borrowers cannot request a period longer than this.</p>
+        </div>
+        <div style="display:flex;gap:10px">
+          <a href="main.html" class="btn btn-outline">Cancel</a>
+          <button class="btn btn-primary" type="submit" style="flex:1">Submit Item</button>
+        </div>
+      </form>
+    </div>
+
+    <h2 class="page-title" style="font-size:1.15rem;margin-top:30px">Your listed items</h2>
+    <div class="item-grid" id="my-items" style="margin-top:12px"></div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    if (requireLogin()) {
+      (async () => {
+      renderNav("add-item.html");
+      const me = await currentUser();
+
+      const facSel = document.getElementById("ai-faculty");
+      FACULTIES.forEach((f) => {
+        const o = document.createElement("option");
+        o.value = f; o.textContent = f;
+        if (f === me.faculty) o.selected = true;
+        facSel.appendChild(o);
+      });
+
+      function guessCat(name) {
+        const KW = {
+          Electronics: ["charger","calculator","camera","printer","clicker","laptop","usb","mouse","headphone","power"],
+          Stationery: ["marker","pen","drawing","ruler","notebook","paper"],
+          Academic: ["book","textbook","slide","microscope","stethoscope","notes"],
+          Sports: ["racket","dumbbell","ball","bat","mat","jersey"],
+          Attire: ["coat","shirt","uniform","scarf"],
+          Daily: ["umbrella","fan","kettle","iron","hanger","lock"],
+          Instruments: ["guitar","keyboard","violin","drum","piano"],
+        };
+        const n = name.toLowerCase();
+        for (const [cat, kws] of Object.entries(KW)) {
+          if (kws.some((k) => n.includes(k))) return cat;
+        }
+        return "Other";
+      }
+
+      let pendingPicture = null;
+      document.getElementById("ai-pic").addEventListener("change", (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        fileToDataUrl(file, 640, (dataUrl) => { pendingPicture = dataUrl; });
+      });
+
+      document.getElementById("add-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = document.getElementById("ai-name").value.trim();
+        const qty = parseInt(document.getElementById("ai-qty").value);
+        const ps = document.getElementById("ai-ps").value.trim();
+        const maxDays = parseInt(document.getElementById("ai-maxdays").value);
+        if (!name) return toast("Step 1: item name is required.");
+        if (!qty || qty < 1) return toast("Step 2: quantity must be at least 1.");
+        if (!ps) return toast("Step 4: P/S is required for this item.");
+        if (!pendingPicture) return toast("Step 5: please attach a picture of the item.");
+        if (!maxDays || maxDays < 1) return toast("Step 6: maximum borrow days must be at least 1.");
+
+        const db = await loadDB();
+        db.items.push({
+          id: db.nextId++,
+          name,
+          quantity: qty,
+          lenderId: me.id,
+          category: guessCat(name),
+          ps,
+          maxDays,
+          picture: pendingPicture,
+          available: true,
+          dateAdded: Date.now(),
+        });
+        await saveDB(db);   // saved immediately + synced to the cloud for everyone
+        document.getElementById("add-form").reset();
+        facSel.value = me.faculty;
+        pendingPicture = null;
+        renderMyItems();
+        toast(`"${name}" is now listed on the Browse page. Jazakallah khair!`);
+      });
+
+      async function renderMyItems() {
+        const db = await loadDB();
+        const mine = db.items.filter((i) => i.lenderId === me.id);
+        document.getElementById("my-items").innerHTML = mine.length
+          ? mine.map((i) => {
+              // block delete while someone is borrowing it
+              const active = (db.requests || []).some(
+                (r) => r.itemId === i.id && (r.status === "active" || r.status === "returning")
+              );
+              const delBtn = active
+                ? `<button class="btn btn-muted btn-sm" disabled title="Someone is borrowing this item right now">🗑</button>`
+                : `<button class="btn btn-reject btn-sm" title="Delete this item" onclick="deleteMyItem(${i.id})">🗑 Delete</button>`;
+              return `
+            <div class="item-card">
+              ${itemPicHTML(i, "ic-img")}
+              <div class="ic-name">${i.name}</div>
+              <div class="ic-meta">Quantity: ${i.quantity} · Max ${i.maxDays} day(s)</div>
+              <div class="ic-bottom">
+                <span class="badge badge-cat">${i.category}</span>
+                <span class="badge ${i.available ? "badge-available" : "badge-unavailable"}">${i.available ? "Available" : "Borrowed"}</span>
+              </div>
+              ${delBtn}
+            </div>`;
+            }).join("")
+          : `<p class="page-sub">You haven't listed any items yet.</p>`;
+      }
+
+      function showDeleteConfirm(itemId) {
+        let m = document.getElementById("delete-modal");
+        if (m) m.remove();
+        m = document.createElement("div");
+        m.id = "delete-modal";
+        m.className = "modal-backdrop open";
+        m.innerHTML = `
+          <div class="modal">
+            <button class="modal-close" onclick="document.getElementById('delete-modal').remove()">×</button>
+            <h3>Delete this item?</h3>
+            <p class="page-sub">It will disappear from Browse for everyone. This cannot be undone.</p>
+            <div style="display:flex;gap:10px;margin-top:14px">
+              <button class="btn btn-outline" style="flex:1" onclick="document.getElementById('delete-modal').remove()">Cancel</button>
+              <button class="btn btn-reject" style="flex:1" onclick="window.__deleteConfirmed=true; document.getElementById('delete-modal').remove(); deleteMyItem(${itemId})">🗑 Delete</button>
+            </div>
+          </div>`;
+        document.body.appendChild(m);
+      }
+
+      window.deleteMyItem = async function (itemId) {
+        if (typeof deleteItem !== "function") {
+          toast("Please refresh the page (F5) — your browser is running an old version.");
+          return;
+        }
+        if (!window.__deleteConfirmed) {
+          showDeleteConfirm(itemId);
+          return;
+        }
+        window.__deleteConfirmed = false;
+        try {
+          const db = await loadDB();
+          const res = deleteItem(db, itemId, me.id);
+          if (res.error) return toast(res.error);
+          await saveDB(db);
+          toast("Item deleted. It no longer appears on Browse.");
+          renderMyItems();
+        } catch (err) {
+          toast("Delete failed: " + err.message);
+        }
+      };
+      renderMyItems();
+      })();
+    }
+  </script>
+</body>
+</html>

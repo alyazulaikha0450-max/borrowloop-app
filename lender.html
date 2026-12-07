@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Lender Profile</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <div id="lender-header"></div>
+    <h2 class="page-title" style="font-size:1.15rem;margin-top:24px">Items from this lender</h2>
+    <p class="page-sub">Request works exactly like on the main page — details, P/S, chat, and submit.</p>
+    <div class="item-grid" id="lender-grid"></div>
+  </div>
+
+  <!-- REQUEST MODAL (same flow as main page) -->
+  <div class="modal-backdrop" id="request-modal">
+    <div class="modal">
+      <button class="modal-close" id="rm-close">&times;</button>
+      <div id="rm-body"></div>
+    </div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    renderNav("main.html");
+    currentUser().then((me) => { window.me = me; init(me); });
+
+    async function init(me) {
+    const lenderId = parseInt(new URLSearchParams(location.search).get("id"));
+    const db = await loadDB();
+    const lender = getUser(db, lenderId);
+
+    if (!lender) {
+      document.getElementById("lender-header").innerHTML = "<p class='page-sub'>Lender not found.</p>";
+    } else {
+      document.getElementById("lender-header").innerHTML = `
+        <div style="display:flex;gap:18px;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;flex-wrap:wrap">
+          ${avatarHTML(lender, 72)}
+          <div>
+            <h1 class="page-title">${lender.fullName}</h1>
+            <p class="page-sub" style="margin:0">${lender.email}</p>
+            <p style="color:var(--muted);font-size:0.9rem;margin-top:4px">${lender.faculty}</p>
+            <span class="badge badge-cat">Sharing score: ${lenderScore(db, lender.id)}</span>
+          </div>
+        </div>`;
+    }
+
+    async function renderGrid() {
+      const db = await loadDB();
+      const items = db.items.filter((i) => i.lenderId === lenderId);
+      document.getElementById("lender-grid").innerHTML = items.length
+        ? items.map((i) => `
+          <div class="item-card">
+            ${itemPicHTML(i, "ic-img")}
+            <div class="ic-name">${i.name}</div>
+            <div class="ic-meta">Quantity: ${i.quantity} · Max ${i.maxDays} day(s)</div>
+            <div class="ic-bottom">
+              <span class="badge badge-cat">${i.category}</span>
+              <span class="badge ${i.available ? "badge-available" : "badge-unavailable"}">${i.available ? "Available" : "Unavailable"}</span>
+            </div>
+            <button class="btn ${i.available ? "btn-primary" : "btn-muted"} btn-sm" ${i.available ? `onclick="openRequest(${i.id})"` : "disabled"}>
+              ${i.available ? "Request" : "Borrowed"}
+            </button>
+          </div>`).join("")
+        : "<p class='page-sub'>This lender has no items listed right now.</p>";
+    }
+    await renderGrid();
+
+    /* ---- request modal (shared flow) ---- */
+    let reqItem = null;
+    window.openRequest = async function (itemId) {
+      if (!requireLoginForAction()) return;
+      const db = await loadDB();
+      reqItem = getItem(db, itemId);
+      const today = new Date();
+      const iso = (d) => d.toISOString().slice(0, 10);
+      const maxDays = reqItem.maxDays || 14;
+      const defaultDays = Math.min(7, maxDays);
+      document.getElementById("rm-body").innerHTML = `
+        <h3>Borrow: ${reqItem.name}</h3>
+        <p class="page-sub" style="margin-bottom:14px">Fill in your borrowing period, then chat or submit.</p>
+        ${itemPicHTML(reqItem, "ic-img")}
+        <div class="detail-row"><div class="dr-label">Item name</div><div class="dr-value">${reqItem.name}</div></div>
+        <div class="detail-row"><div class="dr-label">Quantity</div><div class="dr-value">${reqItem.quantity}</div></div>
+        <div class="detail-row"><div class="dr-label">Lender</div><div class="dr-value" style="display:flex;align-items:center;gap:8px">${avatarHTML(lender, 26)} ${lender.fullName}</div></div>
+        <div class="detail-row"><div class="dr-label">Lender's faculty</div><div class="dr-value">${lender.faculty}</div></div>
+        <div class="detail-row"><div class="dr-label">Max borrow days</div><div class="dr-value"><b>${maxDays} day(s)</b> (set by the lender)</div></div>
+        <div class="detail-row"><div class="dr-label">Lender's P/S</div><div class="dr-value">${reqItem.ps ? reqItem.ps : "<i style='color:var(--muted)'>No special notes for this item.</i>"}</div></div>
+        <div class="field" style="margin-top:16px">
+          <label>How long do you want to borrow it? (max ${maxDays} days)</label>
+          <input type="number" id="rm-duration" min="1" max="${maxDays}" value="${defaultDays}" />
+        </div>
+        <div class="field">
+          <label>Start date</label>
+          <input type="date" id="rm-start" value="${iso(today)}" min="${iso(today)}" />
+        </div>
+        <div class="field">
+          <label>Return date</label>
+          <input type="date" id="rm-return" value="${iso(new Date(today.getTime() + defaultDays * 86400000))}" min="${iso(today)}" />
+        </div>
+        <div style="display:flex; gap:10px; margin-top:18px">
+          <button class="btn btn-outline" style="flex:1" onclick="goChat(${reqItem.id})">💬 Chat Lender</button>
+          <button class="btn btn-primary" style="flex:1" onclick="submitRequest()">Submit Request</button>
+        </div>`;
+      document.getElementById("rm-start").onchange = syncReturn;
+      document.getElementById("rm-duration").onchange = syncReturn;
+      function syncReturn() {
+        const s = new Date(document.getElementById("rm-start").value);
+        let d = parseInt(document.getElementById("rm-duration").value) || defaultDays;
+        if (d > maxDays) {
+          d = maxDays;
+          document.getElementById("rm-duration").value = maxDays;
+          toast(`The lender allows a maximum of ${maxDays} days for this item.`);
+        }
+        document.getElementById("rm-return").value = new Date(s.getTime() + d * 86400000).toISOString().slice(0, 10);
+      }
+      document.getElementById("request-modal").classList.add("open");
+    };
+
+    window.goChat = function (itemId) {
+      const payload = {
+        itemId,
+        duration: document.getElementById("rm-duration").value,
+        start: document.getElementById("rm-start").value,
+        return: document.getElementById("rm-return").value,
+      };
+      sessionStorage.setItem("borrowloop_pending", JSON.stringify(payload));
+      window.location.href = `chat.html?item=${itemId}&with=${reqItem.lenderId}`;
+    };
+
+    window.submitRequest = async function () {
+      const duration = parseInt(document.getElementById("rm-duration").value);
+      const start = document.getElementById("rm-start").value;
+      const ret = document.getElementById("rm-return").value;
+      const maxDays = reqItem.maxDays || 14;
+      if (!duration || duration < 1) return toast("Please enter a valid borrowing duration.");
+      if (duration > maxDays) return toast(`The lender allows a maximum of ${maxDays} days for this item.`);
+      if (!start || !ret) return toast("Please set the start and return dates.");
+      const db = await loadDB();
+      db.requests.push({
+        id: db.nextId++,
+        itemId: reqItem.id,
+        itemName: reqItem.name,
+        borrowerId: me.id,
+        lenderId: reqItem.lenderId,
+        duration,
+        startDate: start,
+        returnDate: ret,
+        status: "pending",
+        createdAt: Date.now(),
+      });
+      await saveDB(db);
+      document.getElementById("request-modal").classList.remove("open");
+      toast("Request submitted! Check Borrow History to track it.");
+    };
+
+    document.getElementById("rm-close").onclick = () =>
+      document.getElementById("request-modal").classList.remove("open");
+    document.getElementById("request-modal").addEventListener("click", (e) => {
+      if (e.target.id === "request-modal") e.target.classList.remove("open");
+    });
+    }
+  </script>
+</body>
+</html>

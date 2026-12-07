@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Guide</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">📖 BorrowLoop Guide</h1>
+    <p class="page-sub">First time here? Pick a question — the answer opens right under it.</p>
+
+    <input id="guide-search" placeholder="Search a problem... e.g. 'how to borrow', 'reborrow', 'chat lender'"
+      style="width:100%;padding:12px 14px;border:1.5px solid var(--border);border-radius:10px;font-family:inherit;margin-bottom:16px" />
+
+    <div id="guide-list"></div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    (async () => {
+    if (await requireLogin()) {
+      renderNav("guide.html");
+
+      const GUIDES = [
+        {
+          icon: "🔍",
+          title: "How do I borrow something?",
+          steps: [
+            "Go to the <b>Browse</b> page to see all available items from other USIM students.",
+            "Use the sort bar to sort by item name (A–Z), lender's faculty, or category (similar items).",
+            "On each item card you can already see the item name, quantity and photo.",
+            "Click <b>Request</b> — the full details appear: lender's name, faculty, max borrow days, and their P/S (personal note) for that item.",
+            "Fill in how many days you want to borrow it, plus the start date and return date (you can't exceed the lender's max days).",
+            "Not sure about something? Click <b>Chat Lender</b> to ask about pickup location or the item first, then press <b>Back</b> to return to your request.",
+            "Once everything is settled, click <b>Submit Request</b>.",
+          ],
+        },
+        {
+          icon: "📦",
+          title: "How do I lend my stuff to others?",
+          steps: [
+            "Click <b>Add Item</b> at the top of the main page.",
+            "Strictly follow the steps shown on that page: (1) name of the item, (2) quantity, (3) your faculty, (4) your P/S for that specific item, (5) a real photo of the item, (6) the maximum number of borrow days.",
+            "Your P/S is per-item — each item you list gets its own personal note (e.g. 'handle with care', 'pickup at mahallah cafeteria').",
+            "Submit, and your item appears on the Browse dashboard together with all the other items immediately.",
+            "The more you lend, the higher your <b>Sharing Score</b> — top 5 lenders appear on the leaderboard!",
+          ],
+        },
+        {
+          icon: "↻",
+          title: "How do I borrow the same item again (reborrow)?",
+          steps: [
+            "Open <b>Borrow History</b> — it lists everything you've ever borrowed.",
+            "If the item is still available, the green <b>Reborrow</b> button is clickable — one click resubmits a request with your previous dates.",
+            "If the item is unavailable, the button is greyed out and can't be clicked.",
+          ],
+        },
+        {
+          icon: "💬",
+          title: "What if I have questions before borrowing (chat the lender)?",
+          steps: [
+            "While filling the request form, click <b>Chat Lender</b> at the bottom instead of submitting right away.",
+            "You'll be taken to a private chat with the lender — ask about item location, meetup points, or further details.",
+            "Click <b>Back to Request</b> to return to the form — your details are still filled in.",
+            "All your past conversations are collected under the 💬 icon in the top bar.",
+            "Submit only when everything is settled.",
+          ],
+        },
+        {
+          icon: "👤",
+          title: "How do I know who the lender is?",
+          steps: [
+            "Anywhere you see a profile picture (main page, request details), hover over it — the name and faculty appear.",
+            "Click the picture or <b>view profile</b> to open the lender's profile page.",
+            "There you can see all the other items that lender is sharing, and request any of them just like on the main page.",
+          ],
+        },
+        {
+          icon: "🔖",
+          title: "How do I save items to my favourites?",
+          steps: [
+            "On the Browse page, tap the ♡ icon on any item card — it turns into a ♥ and the item is saved.",
+            "All saved items are collected under the 🔖 (save) icon in the top bar.",
+            "From the saved page you can request the item directly, or tap ♥ again to remove it.",
+          ],
+        },
+        {
+          icon: "⚙️",
+          title: "How do I update my profile or picture?",
+          steps: [
+            "Click the ☰ (three lines) icon in the top bar to open Settings.",
+            "Upload a profile picture — it replaces your initials avatar everywhere on the site.",
+            "You can also update your full name (stored in UPPERCASE) and faculty, or change your password.",
+            "Your university email is your login and cannot be changed.",
+          ],
+        },
+        {
+          icon: "🏆",
+          title: "What is the Sharing Score?",
+          steps: [
+            "The Sharing Score page shows the top 5 lenders who shared the most — 10 points per completed lend, 2 points per item listed.",
+            "It exists to motivate students to help each other.",
+            "From the same page you can view each top lender's profile, browse their items, and send requests.",
+          ],
+        },
+        {
+          icon: "🛡️",
+          title: "Safety & etiquette",
+          steps: [
+            "Only meet on campus in public places (library, mahallah cafeteria, faculty lobby).",
+            "Return items on the promised return date — your history is visible to you and keeps you accountable.",
+            "Follow every lender's P/S notes; each item has different conditions.",
+            "Report abuse to the BorrowLoop team via your faculty representative.",
+          ],
+        },
+      ];
+
+      function render(q) {
+        const query = (q || "").toLowerCase();
+        const filtered = GUIDES.filter(
+          (g) => !query || g.title.toLowerCase().includes(query) || g.steps.join(" ").toLowerCase().includes(query)
+        );
+        document.getElementById("guide-list").innerHTML = filtered.length
+          ? filtered
+              .map(
+                (g) => `
+            <div class="guide-card">
+              <button class="guide-q" onclick="toggleGuide(this)">
+                <span><span style="font-size:1.3rem;margin-right:8px">${g.icon}</span>${g.title}</span>
+                <span class="chev">›</span>
+              </button>
+              <div class="guide-a">
+                <ol style="padding-left:22px">
+                  ${g.steps.map((s) => `<li style="margin:6px 0;color:var(--text);font-size:0.93rem;line-height:1.5">${s}</li>`).join("")}
+                </ol>
+              </div>
+            </div>`
+              )
+              .join("")
+          : `<p class="page-sub">No guide matches "${q}". Try another keyword like 'borrow', 'lend', or 'chat'.</p>`;
+      }
+
+      window.toggleGuide = function (btn) {
+        btn.parentElement.classList.toggle("open");
+      };
+
+      document.getElementById("guide-search").addEventListener("input", (e) => render(e.target.value));
+      render("");
+    }
+    })();
+  </script>
+</body>
+</html>

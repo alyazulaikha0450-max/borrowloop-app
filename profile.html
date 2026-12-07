@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — My Profile</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">👤 My Profile</h1>
+    <p class="page-sub">Your account, your items, and what you're borrowing — all in one place.</p>
+
+    <!-- profile header -->
+    <div id="pf-header"></div>
+
+    <!-- side tabs -->
+    <div class="profile-tabs" style="margin-top:22px">
+      <button class="profile-tab active" id="tab-lender" onclick="switchSide('lender')">🎒 Lender side<span id="tab-lender-badge" class="chat-unread" style="display:none"></span></button>
+      <button class="profile-tab" id="tab-borrower" onclick="switchSide('borrower')">🙋 Borrower side<span id="tab-borrower-badge" class="chat-unread" style="display:none"></span></button>
+    </div>
+
+    <!-- LENDER SIDE -->
+    <div id="lender-side">
+      <h2 class="page-title" style="font-size:1.15rem;margin-top:24px">My items</h2>
+      <p class="page-sub" style="margin-bottom:10px">
+        Items you lend out. <span style="color:var(--green);font-weight:700">Green</span> = available &amp; no active borrows ·
+        <span style="color:var(--danger);font-weight:700">Red</span> = overdue (borrower passed the return date) ·
+        no color = someone is requesting/borrowing it.
+      </p>
+      <div id="lender-items"></div>
+
+      <h2 class="page-title" style="font-size:1.15rem;margin-top:30px">Borrow requests on my items</h2>
+      <p class="page-sub" style="margin-bottom:10px">When a student requests your item, it appears here — chat with them and settle the pickup.</p>
+      <div id="lender-requests"></div>
+    </div>
+
+    <!-- BORROWER SIDE -->
+    <div id="borrower-side" style="display:none">
+      <h2 class="page-title" style="font-size:1.15rem;margin-top:24px">Currently borrowing</h2>
+      <p class="page-sub" style="margin-bottom:10px">
+        Items you're borrowing right now (your full history has its own page). <span style="color:var(--green);font-weight:700">Green</span> = still in due ·
+        <span style="color:var(--danger);font-weight:700">Red</span> = overdue, return it ASAP!
+      </p>
+      <div id="borrower-current"></div>
+
+      <h2 class="page-title" style="font-size:1.15rem;margin-top:30px">Rejected requests</h2>
+      <p class="page-sub" style="margin-bottom:10px">Requests the lender rejected — you can request again from Browse if the item is still available.</p>
+      <div id="borrower-rejected"></div>
+    </div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    (async () => {
+    if (await requireLogin()) {
+      renderNav("profile.html");
+      const me = await currentUser();
+      let side = "lender";
+
+      window.switchSide = function (s) {
+        side = s;
+        document.getElementById("tab-lender").classList.toggle("active", s === "lender");
+        document.getElementById("tab-borrower").classList.toggle("active", s === "borrower");
+        document.getElementById("lender-side").style.display = s === "lender" ? "block" : "none";
+        document.getElementById("borrower-side").style.display = s === "borrower" ? "block" : "none";
+      };
+
+      async function render() {
+        const db = await loadDB();
+        const user = getUser(db, me.id) || me;
+
+        /* ---------- profile header ---------- */
+        document.getElementById("pf-header").innerHTML = `
+          <div style="display:flex;gap:18px;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;flex-wrap:wrap">
+            ${avatarHTML(user, 72)}
+            <div style="flex:1;min-width:200px">
+              <h2 style="margin:0">${user.fullName}</h2>
+              <p style="color:var(--muted);margin:4px 0 0">${user.email}</p>
+              <p style="color:var(--muted);font-size:0.9rem;margin-top:4px">${user.faculty}</p>
+              <span class="badge badge-cat">Sharing score: ${lenderScore(db, user.id)}</span>
+              <a class="btn btn-outline btn-sm" href="settings.html" style="margin-left:8px">Edit profile</a>
+            </div>
+          </div>`;
+
+        /* ---------- LENDER SIDE: my items ---------- */
+        const myItems = (db.items || []).filter((i) => i.lenderId === me.id);
+        const lBox = document.getElementById("lender-items");
+        if (!myItems.length) {
+          lBox.innerHTML = `<p class="page-sub">You haven't listed any items yet. <a href="add-item.html" style="font-weight:700">Add an item</a> to start lending.</p>`;
+        } else {
+          lBox.innerHTML = myItems.map((item) => {
+            // active borrows on this item
+            const reqs = requestsForItem(db, item.id);
+            const overdue = reqs.some(isRequestOverdue);
+            // status: unavailable (manually off) has no color highlight
+            let colorCls = "";
+            if (overdue) colorCls = "row-due-overdue";
+            else if (item.available && reqs.length === 0) colorCls = "row-due-ok";
+
+            const reqInfo = reqs.length
+              ? `<div class="h-meta">👥 ${reqs.length} request(s): ${reqs.map((r) => {
+                  const b = getUser(db, r.borrowerId);
+                  return b ? b.fullName.split(" ")[0] + " (" + r.startDate + "→" + r.returnDate + (isRequestOverdue(r) ? " OVERDUE" : "") + ")" : "?";
+                }).join(", ")}</div>`
+              : "";
+            // item with a return awaiting confirmation
+            const returning = reqs.find((r) => r.status === "returning");
+            const statusBadge = returning
+              ? '<span class="badge badge-requesting" style="margin-left:6px">Return proof sent</span>'
+              : !item.available
+              ? '<span class="badge badge-unavailable" style="margin-left:6px">Borrowed</span>'
+              : (overdue ? '<span class="badge badge-overdue" style="margin-left:6px">OVERDUE</span>'
+                         : (reqs.length ? '<span class="badge badge-requesting" style="margin-left:6px">Requested</span>'
+                                        : '<span class="badge badge-available" style="margin-left:6px">Available</span>'));
+            const confirmBtn = returning
+              ? `<button class="btn btn-green btn-sm" onclick="confirmReturnReq(${returning.id})">✔ Confirm Return</button>`
+              : `<a class="btn btn-outline btn-sm" href="chats.html">Open chats</a>`;
+            // delete button: only when nobody is currently borrowing the item
+            const activeBorrow = reqs.some((r) => r.status === "active" || r.status === "returning");
+            const deleteBtn = activeBorrow
+              ? `<button class="btn btn-muted btn-sm" disabled title="Someone is borrowing this item right now">🗑</button>`
+              : `<button class="btn btn-reject btn-sm" title="Delete this item — it will disappear from Browse for everyone" onclick="deleteMyItem(${item.id})">🗑 Delete</button>`;
+
+            return `
+            <div class="hist-row ${colorCls}" style="align-items:flex-start">
+              <div class="hist-main">
+                <div class="h-name">${itemPicHTML(item, "ic-img")} <span style="vertical-align:middle">${item.name}</span>${statusBadge}</div>
+                <div class="h-meta">Quantity: ${item.quantity} · Max ${item.maxDays} day(s) · Saved by ${saverCount(db, item.id)} student(s)</div>
+                ${reqInfo}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
+                ${confirmBtn}
+                ${deleteBtn}
+              </div>
+            </div>`;
+          }).join("");
+        }
+
+        /* ---------- LENDER SIDE: borrow requests on my items ---------- */
+        const myRequests = (db.requests || []).filter((r) => r.lenderId === me.id && isBorrowCurrent(r))
+          .sort((a, b) => b.createdAt - a.createdAt);
+        const rBox = document.getElementById("lender-requests");
+        if (!myRequests.length) {
+          rBox.innerHTML = `<p class="page-sub">No pending requests right now. When someone requests your item, you'll see a red badge on your profile icon above.</p>`;
+        } else {
+          rBox.innerHTML = myRequests.map((r) => {
+            const borrower = getUser(db, r.borrowerId);
+            const item = getItem(db, r.itemId);
+            const overdue = isRequestOverdue(r);
+            const statusLabel = r.status === "returning" ? "Returning" : (r.status === "active" ? "Borrowing" : "Pending");
+            const actionBtn = r.status === "pending"
+              ? `<span style="display:inline-flex;gap:6px">
+                   <button class="btn btn-green btn-sm" onclick="approveReq(${r.id})">✔ Approve</button>
+                   <button class="btn btn-reject btn-sm" onclick="rejectReq(${r.id})">✖ Reject</button>
+                 </span>`
+              : (r.status === "returning"
+                ? `<button class="btn btn-green btn-sm" onclick="confirmReturnReq(${r.id})">✔ Confirm Return</button>`
+                : `<button class="btn btn-muted btn-sm" disabled>Approved</button>`);
+            const proofNote = r.status === "returning"
+              ? `<div class="h-meta">📎 Return proof submitted ${fmtDate(r.returnProof.submittedAt)} — check the photos/video, then Confirm Return.</div>`
+              : "";
+            return `
+            <div class="hist-row ${overdue ? "row-due-overdue" : "row-due-ok"}">
+              <div class="hist-main">
+                <div class="h-name">${r.itemName} ${overdue ? '<span class="badge badge-overdue">OVERDUE</span>' : ""}</div>
+                <div class="h-meta">
+                  ${borrower ? borrower.fullName : "?"} · ${r.startDate} → ${r.returnDate} (${r.duration} day(s))
+                </div>
+                <div class="h-meta">${borrower ? borrower.faculty : ""} · requested ${fmtDate(r.createdAt)}</div>
+                ${proofNote}
+              </div>
+              <span class="status-chip status-pending">${statusLabel}</span>
+              ${item ? `<button class="btn btn-outline btn-sm" onclick="chatAbout(${item.id}, ${r.borrowerId})">💬</button>` : ""}
+              ${actionBtn}
+            </div>`;
+          }).join("");
+        }
+
+        /* ---------- tab badges ---------- */
+        const pendLender = myRequests.filter((r) => r.status === "pending").length;
+        const lBadge = document.getElementById("tab-lender-badge");
+        if (pendLender > 0) { lBadge.textContent = pendLender; lBadge.style.display = "inline-flex"; }
+        else lBadge.style.display = "none";
+
+        /* ---------- BORROWER SIDE: currently borrowing only ---------- */
+        const current = (db.requests || []).filter((r) => r.borrowerId === me.id && isBorrowCurrent(r))
+          .sort((a, b) => b.createdAt - a.createdAt);
+        const bBox = document.getElementById("borrower-current");
+        if (!current.length) {
+          bBox.innerHTML = `<p class="page-sub">You're not borrowing anything right now. <a href="main.html" style="font-weight:700">Browse items</a> to find something.</p>`;
+        } else {
+          const overdueCount = current.filter(isRequestOverdue).length;
+          const bBadge = document.getElementById("tab-borrower-badge");
+          if (overdueCount > 0) { bBadge.textContent = overdueCount; bBadge.style.display = "inline-flex"; }
+          else bBadge.style.display = "none";
+
+          // penalty warning if blocked
+          const block = requestBlockInfo(db, me.id);
+          let penaltyNote = "";
+          if (block.blocked) {
+            penaltyNote = `<div class="hist-row row-due-overdue" style="align-items:flex-start">
+              <div class="hist-main">
+                <div class="h-name">🚫 Request access blocked</div>
+                <div class="h-meta">You have ${block.strikes} late returns. You can't request new items until ${fmtDate(block.until)}.</div>
+              </div>
+            </div>`;
+          } else if (block.strikes > 0) {
+            penaltyNote = `<div class="h-meta" style="margin-bottom:10px">⚠️ You have ${block.strikes} late return(s). More than 3 will block your account from requesting for 3 days.</div>`;
+          }
+
+          bBox.innerHTML = penaltyNote + current.map((r) => {
+            const item = getItem(db, r.itemId);
+            const lender = getUser(db, r.lenderId);
+            const overdue = isRequestOverdue(r);
+            const statusLabel = r.status === "returning" ? "Returning" : (r.status === "active" ? "Borrowing" : "Pending");
+            // the return-proof UI only shows once the borrow is approved (active)
+            const proofUI = r.status === "active"
+              ? `
+              <div class="return-proof-box">
+                <div class="rp-title">📤 Return this item — proof required</div>
+                <div class="h-meta">Attach <b>1 photo</b> and <b>1 video</b> of the item being handed back, then submit your return.</div>
+                <div class="rp-row">
+                  <label class="rp-upload">
+                    <input type="file" accept="image/*" multiple id="rp-photos-${r.id}" style="display:none" onchange="countProof(${r.id})" />
+                    <span>📷 Photo (<span id="rp-photo-count-${r.id}">0</span>/1)</span>
+                  </label>
+                  <label class="rp-upload">
+                    <input type="file" accept="video/*" id="rp-video-${r.id}" style="display:none" onchange="countProof(${r.id})" />
+                    <span>🎬 Video (<span id="rp-video-count-${r.id}">0</span>/1)</span>
+                  </label>
+                </div>
+                <div id="rp-preview-${r.id}" class="rp-preview"></div>
+                <div id="rp-status-${r.id}" class="h-meta" style="color:var(--danger)"></div>
+                <button class="btn btn-primary btn-sm" onclick="submitReturn(${r.id})">Submit Return Request</button>
+              </div>`
+              : (r.status === "returning"
+                ? `<div class="h-meta">✅ Return proof submitted — waiting for ${lender ? lender.fullName.split(" ")[0] : "the lender"} to confirm.</div>`
+                : `<div class="h-meta">Waiting for the lender to approve your request.</div>`);
+            return `
+            <div class="hist-row ${overdue ? "row-due-overdue" : "row-due-ok"}" style="align-items:flex-start">
+              <div class="hist-main">
+                <div class="h-name">${item ? itemPicHTML(item, "ic-img") : ""} <span style="vertical-align:middle">${r.itemName}</span> ${overdue ? '<span class="badge badge-overdue">OVERDUE</span>' : ""}</div>
+                <div class="h-meta">
+                  ${r.duration} day(s) · ${r.startDate} → ${r.returnDate} ·
+                  lender: <a href="lender.html?id=${lender.id}" style="font-weight:600">${lender.fullName}</a>
+                </div>
+                <div class="h-meta">${overdue ? "⚠️ Overdue — return it and submit proof ASAP (late returns count as strikes!)" : "In due — return by " + r.returnDate}</div>
+                ${proofUI}
+              </div>
+              <span class="status-chip status-pending">${statusLabel}</span>
+              ${item ? `<button class="btn btn-outline btn-sm" onclick="chatAbout(${item.id}, ${r.lenderId})">💬</button>` : ""}
+            </div>`;
+          }).join("");
+        }
+
+      /* ---------- BORROWER SIDE: rejected requests (notice) ---------- */
+      const rejected = (db.requests || [])
+        .filter((r) => r.borrowerId === me.id && r.status === "rejected")
+        .sort((a, b) => (b.rejectedAt || b.createdAt) - (a.rejectedAt || a.createdAt));
+      const jBox = document.getElementById("borrower-rejected");
+      if (!rejected.length) {
+        jBox.innerHTML = `<p class="page-sub">No rejected requests. 🎉</p>`;
+      } else {
+        jBox.innerHTML = rejected.map((r) => {
+          const item = getItem(db, r.itemId);
+          const lender = getUser(db, r.lenderId);
+          return `
+          <div class="hist-row row-due-overdue" style="align-items:flex-start">
+            <div class="hist-main">
+              <div class="h-name">${item ? itemPicHTML(item, "ic-img") : ""} <span style="vertical-align:middle">${r.itemName}</span> <span class="badge badge-overdue">REJECTED</span></div>
+              <div class="h-meta">Your request (${r.startDate} → ${r.returnDate}) was rejected by ${lender ? lender.fullName : "the lender"}.</div>
+              <div class="h-meta">Rejected ${fmtDate(r.rejectedAt || r.createdAt)}${item && item.available ? " — the item is still available, you can request again from Browse." : ""}</div>
+            </div>
+            ${item ? `<a class="btn btn-outline btn-sm" href="chat.html?item=${item.id}&with=${r.lenderId}">💬 Ask why</a>` : ""}
+          </div>`;
+        }).join("");
+      }
+
+      }
+
+      /* ---------- actions: approve / return proof / confirm return ---------- */
+
+      function showDeleteConfirm(itemId) {
+        let m = document.getElementById("delete-modal");
+        if (m) m.remove();
+        m = document.createElement("div");
+        m.id = "delete-modal";
+        m.className = "modal-backdrop open";
+        m.innerHTML = `
+          <div class="modal">
+            <button class="modal-close" onclick="document.getElementById('delete-modal').remove()">×</button>
+            <h3>Delete this item?</h3>
+            <p class="page-sub">It will disappear from Browse for everyone. This cannot be undone.</p>
+            <div style="display:flex;gap:10px;margin-top:14px">
+              <button class="btn btn-outline" style="flex:1" onclick="document.getElementById('delete-modal').remove()">Cancel</button>
+              <button class="btn btn-reject" style="flex:1" onclick="window.__deleteConfirmed=true; document.getElementById('delete-modal').remove(); deleteMyItem(${itemId})">🗑 Delete</button>
+            </div>
+          </div>`;
+        document.body.appendChild(m);
+      }
+
+      window.deleteMyItem = async function (itemId) {
+        if (typeof deleteItem !== "function") {
+          toast("Please refresh the page (F5) — your browser is running an old version.");
+          return;
+        }
+        if (!window.__deleteConfirmed) {
+          showDeleteConfirm(itemId);
+          return;
+        }
+        window.__deleteConfirmed = false;
+        try {
+          const db = await loadDB();
+          const res = deleteItem(db, itemId, me.id);
+          if (res.error) return toast(res.error);
+          await saveDB(db);
+          toast("Item deleted. It no longer appears on Browse.");
+          render();
+        } catch (err) {
+          toast("Delete failed: " + err.message);
+        }
+      };
+
+      window.rejectReq = async function (requestId) {
+        if (!confirm("Reject this borrow request? The borrower will need to request again.")) return;
+        const db = await loadDB();
+        const res = rejectRequest(db, requestId);
+        if (res.error) return toast(res.error);
+        await saveDB(db);
+        toast("Request rejected.");
+        render();
+      };
+
+      window.approveReq = async function (requestId) {
+        const db = await loadDB();
+        const res = approveRequest(db, requestId);
+        if (res.error) return toast(res.error);
+        await saveDB(db);
+        toast("Request approved! The item is now marked as borrowed.");
+        render();
+      };
+
+      window.confirmReturnReq = async function (requestId) {
+        const db = await loadDB();
+        const r = (db.requests || []).find((x) => x.id === requestId);
+        const proof = r && r.returnProof;
+        if (proof && !window.__proofShown) {
+          // show the proof in an in-page modal (works even when popups are blocked)
+          window.__proofShown = true;
+          showProofModal(r, proof, requestId);
+          return;
+        }
+        window.__proofShown = false;
+        const res = confirmReturn(db, requestId);
+        if (res.error) return toast(res.error);
+        await saveDB(db);
+        toast(res.late ? "Return confirmed — it was LATE, so the borrower gets a strike." : "Return confirmed! Item is available again on the dashboard.");
+        render();
+      };
+
+      function showProofModal(req, proof, requestId) {
+        let m = document.getElementById("proof-modal");
+        if (m) m.remove();
+        m = document.createElement("div");
+        m.id = "proof-modal";
+        m.className = "modal-backdrop open";
+        m.innerHTML = `
+          <div class="modal">
+            <button class="modal-close" onclick="document.getElementById('proof-modal').remove()">×</button>
+            <h3>Return proof — ${req.itemName}</h3>
+            <p class="page-sub">Submitted by the borrower. Check the photos and video, then confirm the return.</p>
+            ${proof.photos.map((p) => `<img src="${p}" style="width:100%;border-radius:10px;margin:6px 0">`).join("")}
+            ${proof.video ? `<video src="${proof.video}" controls style="width:100%;border-radius:10px;margin:6px 0"></video>` : ""}
+            ${proof.note ? `<p class="page-sub">Note: ${proof.note}</p>` : ""}
+            <div style="display:flex;gap:10px;margin-top:14px">
+              <button class="btn btn-outline" style="flex:1" onclick="document.getElementById('proof-modal').remove()">Not yet</button>
+              <button class="btn btn-green" style="flex:1" onclick="document.getElementById('proof-modal').remove(); confirmReturnReq(${requestId})">✔ Confirm Return</button>
+            </div>
+          </div>`;
+        document.body.appendChild(m);
+      }
+
+      /* return proof state per request */
+      window.__returnProof = {};
+
+      window.countProof = function (requestId) {
+        const st = window.__returnProof[requestId] || (window.__returnProof[requestId] = { photos: [], video: null });
+        const photoInput = document.getElementById("rp-photos-" + requestId);
+        const videoInput = document.getElementById("rp-video-" + requestId);
+        if (photoInput && photoInput.files) {
+          st.photoFiles = [...photoInput.files];
+          document.getElementById("rp-photo-count-" + requestId).textContent = st.photoFiles.length;
+        }
+        if (videoInput && videoInput.files && videoInput.files[0]) {
+          st.videoFile = videoInput.files[0];
+          document.getElementById("rp-video-count-" + requestId).textContent = "1";
+        }
+        // thumbnails of chosen photos
+        const prev = document.getElementById("rp-preview-" + requestId);
+        if (prev && st.photoFiles) {
+          prev.innerHTML = st.photoFiles.slice(0, 6).map((f) => `<span class="rp-thumb">${f.name}</span>`).join(" ") +
+            (st.videoFile ? `<span class="rp-thumb" style="background:var(--accent);color:#fff">🎬 ${st.videoFile.name}</span>` : "");
+        }
+      };
+
+      window.submitReturn = async function (requestId) {
+        const st = window.__returnProof[requestId];
+        if (!st || !st.photoFiles || st.photoFiles.length < 1) {
+          document.getElementById("rp-status-" + requestId).textContent = "Please attach 1 photo.";
+          return;
+        }
+        if (!st.videoFile) {
+          document.getElementById("rp-status-" + requestId).textContent = "Please attach 1 video as proof of return.";
+          return;
+        }
+        document.getElementById("rp-status-" + requestId).textContent = "";
+        toast("Processing proof files...");
+        // compress photos, and load the video (videos up to 25MB)
+        const photos = await Promise.all(st.photoFiles.slice(0, 6).map((f) => new Promise((resolve) => {
+          fileToDataUrl(f, 480, (dataUrl) => resolve(dataUrl));
+        })));
+        if (st.videoFile.size > 25 * 1024 * 1024) {
+          document.getElementById("rp-status-" + requestId).textContent = "Video too large (max 25MB).";
+          return;
+        }
+        const video = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(st.videoFile);
+        });
+        const db = await loadDB();
+        const res = submitReturnProof(db, requestId, photos, video, "");
+        if (res.error) return toast(res.error);
+        await saveDB(db);
+        toast("Return submitted! The lender will confirm after checking your proof.");
+        render();
+      };
+
+      window.chatAbout = function (itemId, otherId) {
+        window.location.href = `chat.html?item=${itemId}&with=${otherId}`;
+      };
+
+      await render();
+
+      // live refresh so new requests arrive without reloading
+      watchDB(() => render(), 6000);
+    }
+    })();
+  </script>
+</body>
+</html>

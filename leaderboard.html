@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Sharing Score</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">🏆 Sharing Score</h1>
+    <p class="page-sub">
+      A motivation board for students helping each other. Top 5 lenders who shared the most are shown here.
+      Score = 10 points per completed lend + 2 points per item listed.
+    </p>
+    <div id="lb-list"></div>
+    <p class="page-sub" style="margin-top:18px">
+      Want to appreciate them directly? Visit the <a href="appreciation.html" style="color:var(--primary);font-weight:700">Appreciation page</a> to browse their items.
+    </p>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    (async () => {
+    if (await requireLogin()) {
+      renderNav("leaderboard.html");
+
+      const db = await loadDB();
+      const scored = db.users
+        .map((u) => ({ user: u, score: lenderScore(db, u.id) }))
+        .sort((a, b) => b.score - a.score || a.user.fullName.localeCompare(b.user.fullName))
+        .slice(0, 5);
+
+      const MEDALS = ["🥇", "🥈", "🥉", "4", "5"];
+      document.getElementById("lb-list").innerHTML = scored
+        .map((s, i) => `
+          <div class="lb-row">
+            <div class="lb-rank ${i < 3 ? "r" + (i + 1) : ""}">${i < 3 ? MEDALS[i] : i + 1}</div>
+            ${avatarHTML(s.user, 44)}
+            <div class="lb-info">
+              <div class="lb-name">${s.user.fullName}</div>
+              <div class="lb-fac">${s.user.faculty}</div>
+            </div>
+            <div class="lb-score">
+              <div class="val">${s.score}</div>
+              <div class="lbl">points</div>
+            </div>
+          </div>`)
+        .join("");
+    }
+    })();
+  </script>
+</body>
+</html>

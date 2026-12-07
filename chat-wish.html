@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BorrowLoop — Wish Chat</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+</head>
+<body>
+  <div id="navbar"></div>
+
+  <div class="container">
+    <h1 class="page-title">Chat with Requester</h1>
+    <p class="page-sub" id="chat-sub"></p>
+
+    <div style="max-width:640px">
+      <div class="chat-box">
+        <div class="chat-head" id="chat-head"></div>
+        <div class="chat-msgs" id="chat-msgs"></div>
+        <div class="chat-input">
+          <label class="chat-attach-btn" title="Send a photo or file (e.g. QR payment screenshot)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            <input type="file" id="attach-input" accept="image/*,.pdf" style="display:none" />
+          </label>
+          <input id="msg-input" placeholder="Type a message or attach a file..." />
+          <button class="btn btn-primary" id="send-btn">Send</button>
+        </div>
+      </div>
+      <div style="margin-top:14px">
+        <a class="btn btn-outline" href="wishlist.html">← Back to Wishlist</a>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/data.js?v=20"></script>
+  <script src="js/nav.js?v=10"></script>
+  <script>
+    (async () => {
+    if (await requireLogin()) {
+      renderNav("chat-wish.html");
+      const me = await currentUser();
+      const params = new URLSearchParams(location.search);
+      const wishId = parseInt(params.get("wish"));
+      // "with" = the OTHER participant in this conversation. The wish owner
+      // opening a chat from their own wish gets the lender who messaged them;
+      // a lender opening it gets the wish requester. Without this the owner
+      // would derive "other = requester = themselves" and open a self-chat.
+      const withParam = parseInt(params.get("with"));
+
+      const db = await loadDB();
+      const wish = getWish(db, wishId);
+
+      if (!wish) {
+        document.getElementById("chat-sub").textContent = "Wish not found.";
+        return;
+      }
+
+      // the other side of the conversation: explicit ?with= when present,
+      // else fall back to the requester (a lender opening the chat fresh)
+      const otherUser = withParam ? getUser(db, withParam) : getUser(db, wish.requesterId);
+      if (!otherUser || otherUser.id === me.id) {
+        document.getElementById("chat-sub").textContent =
+          "This conversation is with yourself — open it from My Chats instead.";
+        return;
+      }
+
+      const requester = otherUser;
+      document.getElementById("chat-sub").textContent =
+        `About "${wish.name}" — wanted by ${requester.fullName} (${requester.faculty})`;
+      document.getElementById("chat-head").innerHTML = `
+        ${avatarHTML(requester, 34)}
+        <div>
+          <div>${requester.fullName}</div>
+          <div style="font-weight:400;font-size:0.78rem;color:var(--muted)">${requester.faculty}</div>
+        </div>`;
+
+      const QUICK = [
+        "Hi! I have this item and I can lend it to you.",
+        "When do you need it?",
+        "Where can we meet for pickup?",
+      ];
+
+      const tKey = chatThreadKey(me.id, otherUser.id, 900000 + wishId); // wish chats use 900000+wishId as pseudo item id
+
+      function escapeHTML(s) {
+        return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+
+      function attachmentHTML(m) {
+        if (!m.attachment) return "";
+        const a = m.attachment;
+        if (a.type === "image") {
+          return `<a href="${a.dataUrl}" target="_blank" title="Open image"><img src="${a.dataUrl}" class="msg-attach-img" alt="${escapeHTML(a.name || "image")}" /></a>`;
+        }
+        return `<a class="msg-attach-file" href="${a.dataUrl}" download="${escapeHTML(a.name || "file")}">📎 ${escapeHTML(a.name || "file")} (click to download)</a>`;
+      }
+
+      function renderMsgs(thread) {
+        const msgs = thread ? thread.messages : [];
+        const box = document.getElementById("chat-msgs");
+        box.innerHTML = msgs.length
+          ? msgs.map((m) => {
+              const mine = m.fromId === me.id;
+              const name = mine ? "You" : requester.fullName.split(" ")[0];
+              return `<div class="msg ${mine ? "me" : "them"}"><span class="msg-sender">${escapeHTML(name)}</span>${escapeHTML(m.text)}${attachmentHTML(m)}<span class="msg-time">${new Date(m.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></div>`;
+            }).join("")
+          : `<div style="text-align:center;color:var(--muted);font-size:0.88rem;padding:20px">
+              No messages yet — send the first message below.<br><br>
+              ${QUICK.map((q) => `<button class="btn btn-outline btn-sm" style="margin:3px" onclick="quickAsk('${q.replace(/'/g, "\\'")}')">${q}</button>`).join("")}
+            </div>`;
+        box.scrollTop = box.scrollHeight;
+      }
+
+      async function refresh() {
+        const db2 = await loadDB();
+        renderMsgs(getThread(db2, tKey));
+        markThreadRead(tKey);
+        if (typeof updateChatBadge === "function") updateChatBadge(unreadCount(db2, me.id));
+        return db2;
+      }
+
+      window.quickAsk = function (text) {
+        document.getElementById("msg-input").value = text;
+        send();
+      };
+
+      /* attach a photo (compressed) or small file (e.g. QR payment screenshot) */
+      let pendingAttachment = null;
+      const attachInput = document.getElementById("attach-input");
+      attachInput.addEventListener("change", (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const isImage = file.type.startsWith("image/");
+        if (isImage) {
+          fileToDataUrl(file, 640, (dataUrl) => {
+            pendingAttachment = { type: "image", name: file.name, dataUrl };
+            toast("Photo attached — press Send.");
+            document.getElementById("msg-input").placeholder = "Photo attached — add a message or just press Send...";
+          });
+        } else if (file.size <= 500 * 1024) {
+          const reader = new FileReader();
+          reader.onload = () => {
+            pendingAttachment = { type: "file", name: file.name, dataUrl: reader.result };
+            toast("File attached — press Send.");
+            document.getElementById("msg-input").placeholder = "File attached — add a message or just press Send...";
+          };
+          reader.readAsDataURL(file);
+        } else {
+          toast("File is too large (max 500KB). Please send a smaller file or a photo.");
+        }
+        attachInput.value = "";
+      });
+
+      async function send() {
+        const input = document.getElementById("msg-input");
+        const text = input.value.trim();
+        if (!text && !pendingAttachment) return;
+        input.value = "";
+        const attachment = pendingAttachment;
+        pendingAttachment = null;
+        input.placeholder = "Type a message or attach a file...";
+        // message + attachment go straight to the shared cloud — the real requester
+        // replies from their own browser; no automatic reply here.
+        await sendChatMessage(tKey, me.id, text, attachment);
+        markThreadRead(tKey);
+        await refresh();
+      }
+
+      document.getElementById("send-btn").onclick = send;
+      document.getElementById("msg-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") send();
+      });
+
+      // live sync: pull new messages from the cloud every few seconds
+      let lastCount = -1;
+      watchDB((db2) => {
+        const t = getThread(db2, tKey);
+        const count = t ? t.messages.length : 0;
+        if (count !== lastCount) {
+          lastCount = count;
+          renderMsgs(t);
+          markThreadRead(tKey);
+          if (typeof updateChatBadge === "function") updateChatBadge(unreadCount(db2, me.id));
+        }
+      }, 3000);
+
+      await refresh();
+    }
+    })();
+  </script>
+</body>
+</html>
